@@ -19,14 +19,21 @@ CMD=${1:-} && shift || true
 herdr_up() {
   [ -n "${FH_FORCE_HEADLESS:-}" ] && return 1
   command -v herdr > /dev/null 2>&1 || return 1
-  herdr status 2> /dev/null | grep -qE 'status:[[:space:]]*running'
+  # Capture before grepping: grep -q on a live pipe exits at first match,
+  # herdr dies on EPIPE (exit 101) and pipefail fails the whole pipeline.
+  local status_out
+  status_out=$(herdr status 2> /dev/null) || return 1
+  grep -qE 'status:[[:space:]]*running' <<< "$status_out"
 }
 
 ctl_file() { echo "$FH_ROOT/runs/$1/control/pane.json"; }
 console() { echo "$FH_ROOT/runs/$1/iterations/console.log"; }
 
-herdr_pane_id() { # <run-id> -> pane id for agent fusion-<run-id>
-  herdr agent get "fusion-$1" 2> /dev/null | grep -oE '(pane[_ ]?id|pane)["':' ]+[A-Za-z0-9_-]+' | head -1 | grep -oE '[A-Za-z0-9_-]+$'
+herdr_pane_id() { # <run-id> -> pane id (e.g. "w8:p2") for agent fusion-<run-id>
+  local out id
+  out=$(herdr agent get "fusion-$1" 2> /dev/null) || return 1
+  id=$(jq -r '.result.agent.pane_id // empty' <<< "$out")
+  [ -n "$id" ] && echo "$id"
 }
 
 case "$CMD" in
@@ -80,7 +87,11 @@ case "$CMD" in
     CTL=$(ctl_file "$RUN_ID")
     [ -f "$CTL" ] || fh_die "no container for run $RUN_ID"
     if [ "$(jq -r '.mode' "$CTL")" = "pane" ]; then
-      herdr agent read "fusion-$RUN_ID" --lines 40 2> /dev/null || true
+      # `agent read` returns an empty-text JSON envelope; `pane read` returns
+      # the rendered terminal text (verified live against herdr 0.7.3).
+      pane_id=$(jq -r '.pane_id // empty' "$CTL")
+      [ -n "$pane_id" ] || pane_id=$(herdr_pane_id "$RUN_ID" || true)
+      [ -n "$pane_id" ] && herdr pane read "$pane_id" 2> /dev/null | tail -40 || true
     else
       [ -f "$(console "$RUN_ID")" ] && tail -40 "$(console "$RUN_ID")" || true
     fi

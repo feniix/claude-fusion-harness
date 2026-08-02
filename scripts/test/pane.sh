@@ -28,7 +28,10 @@ check "up records background mode" $?
 check_nonzero "second up for same run-id refuses" $?
 
 # Dispatch a slow command, verify it's observable, then kill it via down.
-"$P" dispatch "$RUN_ID" -- bash -c 'echo dispatch-started; sleep 300; echo never' > /dev/null 2>&1
+# Unique sleep duration so the survivor pgrep below can't match unrelated
+# processes elsewhere on the machine.
+SLEEP_ARG="300.0$$"
+"$P" dispatch "$RUN_ID" -- bash -c "echo dispatch-started; sleep $SLEEP_ARG; echo never" > /dev/null 2>&1
 check "dispatch starts a background command" $?
 sleep 1
 "$P" read "$RUN_ID" 2> /dev/null | grep -q "dispatch-started"
@@ -37,7 +40,7 @@ check "read tails the console log" $?
 "$P" down "$RUN_ID" > /dev/null 2>&1
 check "down exits 0" $?
 sleep 1
-if pgrep -f "sleep 300" > /dev/null 2>&1; then survivors=1; else survivors=0; fi
+if pgrep -f "sleep $SLEEP_ARG" > /dev/null 2>&1; then survivors=1; else survivors=0; fi
 check "down leaves no surviving builder process (AE5)" "$survivors"
 rcv=0; [ -d "$WT" ] || rcv=1
 check "worktree dir intact after down" "$rcv"
